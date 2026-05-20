@@ -1,0 +1,258 @@
+
+using html css venilla javascipt : rest api : firestore 
+
+we are going to build the online shopping application similar to flipkrt , amazon 
+features:
+Use GCP Firebase and Firestore
+Use axios instead of fetch
+Google authenticator for authentication
+Backend handling done by Firebase
+Need not create API, use from Firebase
+
+User and Admin Login (Login and Logout)
+CRUD Operations
+Filtering, Searching, Shopping History, Cart, Add Items (Quantity)
+Payment (No need STRIPE integration, but have some implementation)
+Generate bill for purchase and store it in history table
+
+What if admin deletes an object (Should not be deleted in user side(user history))
+Product image as URL tag (Can try storing in firebase)
+
+rules and how to build ::
+-----------------------------------------
+Json = Json Object Notation
+{
+   "Name" : "Subhash",
+}
+{
+   ……
+
+}
+   ……………
+
+Client:
+HTML/CSS/JS/JQUERY
+
+Json
+
+Ajax
+
+Firebase:
+API---------DATA   NOSQL
+
+Asynchronous
+JavaScript
+And
+Xml
+  1.Name of the Project :  JD Shopping THEME : (https://learn.psiog.com/pluginfile.php/1/theme_adaptable/logo/1741447623/psiog%20logo_1280.png)2.Tech     Client - HTML,CSS,JS,JQ(Ajax)     Server - Firebase/API/DATA/AUTH/EMAIL 3.gitr 4.Admin - crud - Inventory     Create an Item : Id, Cat_id,title,des,qty,price  Pagination ------> Read: All | Select by category | select Individual item Update: Except id all item in rows can be updated Delete: Deactivate/Activate | Delete----> Confirm ? Yes/No ---> Delete    Inventory  Id Cat id Title Des Qty price  Customer Id Name Email Mob Credit Limit Default : 0  Category                                 Id  name  Admin:  CRUD Customer Credit Limit  CRUD Product based on some expectations reading - > pagination  Additionally:  Admin can see Reports: 1. Customer Reports:      -> All columns     -> Top 10 Columns - from date ----- to date     -> Cash Purchase Reports - From date---- to date    - > Credit purchase Report from date ----- to date 2. Inventory Report:      -> Current Stock -> All                                    -> Category wise       -> High stock/ Low stock      (a) > 100 units     < 15 units 3. Sales Report:   -> From date ----- to date a) all sales b) category wise c)cash wise d) credit wise   -> From date ----- to date a)Top 10 selling items  b)Bottom 10 selling items  user data - > admin single email id / Others are customers     Customer:  Add the products to the cart with the selected quantity then purchase it.  Sign up  Sign in Reset password send mail (Internally) *validations*  Purchase: Search all | category | specific  Pagination | Cart | payment(Cash / Credit limit (1000 as discussed)) | Order / Bill report | Email will be sent  Every now and then , commit and push your code to Azure git repos  Order history  Sales data!!
+
+Show more
+5:49 AM
+
+Reading frontend design skill
+Reading frontend design skill
+This is a large, multi-feature e-commerce project. Let me build it as a comprehensive, well-structured multi-file HTML/CSS/JS application with Firebase/Firestore integration.
+
+
+Created 17 files, ran a command
+Created 17 files, ran a command
+
+Create project structure
+
+Script
+
+Firebase config and initialization
+firebase-config.js
+
+Core auth and utility helpers
+auth.js
+
+All Firestore data-access functions (CRUD, cart, orders)
+db-service.js
+
+Main CSS stylesheet for JD Shopping
+style.css
+
+UI utility helpers (toast, loader, pagination, modal)
+ui-helpers.js
+
+Main index/login page
+index.html
+
+Customer shop page with search, filters, cart, checkout
+shop.html
+
+Customer orders/history page
+orders.html
+
+Admin dashboard with sidebar nav
+admin-dashboard.html
+
+Admin products CRUD page with pagination, search, activate/deactivate
+admin-products.html
+
+Admin categories CRUD page
+admin-categories.html
+
+Admin customers management page with credit limit CRUD
+admin-customers.html
+
+Admin comprehensive reports page
+admin-reports.html
+
+Firestore security rules file
+firestore.rules
+
+Firestore indexes configuration
+firestore.indexes.json
+
+Firebase hosting config
+firebase.json
+
+Complete README with setup instructions
+README.md
+Done
+
+
+You are out of free messages until 10:40 AM
+
+
+
+
+Claude is AI and can make mistakes. Please double-check responses.
+Orders · HTML
+Copy
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>My Orders – JD Shopping</title>
+  <link rel="stylesheet" href="../css/style.css">
+  <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-auth-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore-compat.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/axios/dist/axios.min.js"></script>
+</head>
+<body>
+<nav class="navbar">
+  <a class="logo" href="shop.html">🛍 <span>JD</span> Shopping</a>
+  <div class="nav-links">
+    <a href="shop.html">Shop</a>
+    <a href="orders.html" class="active">My Orders</a>
+    <button onclick="signOut()">Logout</button>
+  </div>
+</nav>
+ 
+<div class="page-wrapper">
+  <div class="page-header">
+    <div>
+      <div class="breadcrumb"><a href="shop.html">Home</a> › My Orders</div>
+      <h1>🧾 Order History</h1>
+    </div>
+  </div>
+ 
+  <div id="orders-container">
+    <div class="loader"><div class="spinner"></div></div>
+  </div>
+  <div class="pagination" id="pagination"></div>
+</div>
+ 
+<!-- Bill Modal -->
+<div class="modal-overlay" id="bill-modal">
+  <div class="modal" style="max-width:600px">
+    <h3>🧾 Order Bill</h3>
+    <div id="bill-content" style="margin:16px 0;border:1px solid var(--border);border-radius:8px;padding:16px;max-height:350px;overflow-y:auto"></div>
+    <div style="display:flex;gap:12px;justify-content:flex-end">
+      <button class="btn btn-outline" onclick="closeModal('bill-modal')">Close</button>
+      <button class="btn btn-secondary" id="btn-print">🖨 Print Bill</button>
+    </div>
+  </div>
+</div>
+ 
+<div id="toast-container"></div>
+<script src="../js/firebase-config.js"></script>
+<script src="../js/auth.js"></script>
+<script src="../js/db-service.js"></script>
+<script src="../js/ui-helpers.js"></script>
+<script>
+requireAuth('../index.html');
+let allOrders = [], currentPage = 1;
+const PER_PAGE = 5;
+let printTarget = null;
+ 
+onAuthReady(async user => {
+  if (!user) return;
+  if (isAdmin(user)) { window.location.href = 'admin-dashboard.html'; return; }
+  allOrders = await orderService.getByUser(user.uid);
+  renderOrders();
+});
+ 
+function renderOrders() {
+  const container = document.getElementById('orders-container');
+  if (!allOrders.length) {
+    emptyState(container, '🛍', 'No orders yet', 'Start shopping and your orders will appear here!');
+    return;
+  }
+  const paged = paginate(allOrders, currentPage, PER_PAGE);
+  container.innerHTML = paged.map(order => `
+    <div class="order-card">
+      <div class="order-head">
+        <div>
+          <div class="order-id">📦 ${order.orderId}</div>
+          <div style="font-size:.8rem;color:var(--muted);margin-top:2px">${fmtDateTime(order.placedAt)}</div>
+        </div>
+        <div style="display:flex;align-items:center;gap:10px">
+          <span class="status-badge badge-${order.paymentMethod === 'credit' ? 'inactive' : 'active'}">${order.paymentMethod === 'credit' ? '💳 Credit' : '💵 Cash'}</span>
+          <span class="status-badge badge-completed">✅ ${order.status}</span>
+          <button class="btn btn-sm btn-outline" onclick="viewBill(${JSON.stringify(order).replace(/"/g,'&quot;')})">View Bill</button>
+        </div>
+      </div>
+      <div class="order-items">
+        ${order.items.map(i => `
+          <div class="item-row">
+            <span>${i.title} × ${i.qty}</span>
+            <span>${rupee(i.price * i.qty)}</span>
+          </div>`).join('')}
+      </div>
+      <div class="order-foot">
+        <span style="color:var(--muted);font-size:.85rem">${order.items.length} item(s)</span>
+        <div class="total">${rupee(order.total)}</div>
+      </div>
+    </div>`).join('');
+ 
+  renderPagination(document.getElementById('pagination'), allOrders.length, currentPage, PER_PAGE, p => { currentPage = p; renderOrders(); });
+}
+ 
+function viewBill(order) {
+  printTarget = order;
+  const billDiv = document.getElementById('bill-content');
+  billDiv.innerHTML = `
+    <div style="font-size:.85rem">
+      <div style="display:flex;justify-content:space-between;margin-bottom:8px">
+        <b>${order.orderId}</b>
+        <span>${fmtDateTime(order.placedAt)}</span>
+      </div>
+      <div style="margin-bottom:8px"><b>Customer:</b> ${order.customerName} | <b>Payment:</b> ${order.paymentMethod}</div>
+      <table style="width:100%;border-collapse:collapse">
+        <thead><tr style="background:var(--off)">
+          <th style="padding:8px;text-align:left">Item</th>
+          <th style="padding:8px;text-align:center">Qty</th>
+          <th style="padding:8px;text-align:right">Price</th>
+          <th style="padding:8px;text-align:right">Total</th>
+        </tr></thead>
+        <tbody>
+          ${order.items.map(i=>`<tr><td style="padding:8px">${i.title}</td><td style="padding:8px;text-align:center">${i.qty}</td><td style="padding:8px;text-align:right">${rupee(i.price)}</td><td style="padding:8px;text-align:right">${rupee(i.price*i.qty)}</td></tr>`).join('')}
+        </tbody>
+      </table>
+      <div style="text-align:right;font-size:1.1rem;font-weight:800;color:var(--crimson);margin-top:10px">Total: ${rupee(order.total)}</div>
+    </div>`;
+  openModal('bill-modal');
+}
+ 
+document.getElementById('btn-print').onclick = () => { if (printTarget) printBill(printTarget); };
+</script>
+</body>
+</html>
+ 

@@ -1,0 +1,313 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Reports – JD Shopping Admin</title>
+  <link rel="stylesheet" href="../css/style.css">
+  <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-auth-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore-compat.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/axios/dist/axios.min.js"></script>
+</head>
+<body>
+<nav class="navbar">
+  <a class="logo" href="admin-dashboard.html">🛍 <span>JD</span> Admin</a>
+  <div class="nav-links">
+    <a href="admin-dashboard.html">Dashboard</a>
+    <a href="admin-products.html">Products</a>
+    <a href="admin-categories.html">Categories</a>
+    <a href="admin-customers.html">Customers</a>
+    <a href="admin-reports.html" class="active">Reports</a>
+    <button onclick="signOut()">Logout</button>
+  </div>
+</nav>
+
+<div class="page-wrapper">
+  <div class="page-header">
+    <h1>📊 Reports Center</h1>
+  </div>
+
+  <!-- Report Tabs -->
+  <div class="auth-tabs" style="margin-bottom:24px">
+    <button class="active" onclick="switchTab('customer')">👥 Customer</button>
+    <button onclick="switchTab('inventory')">📦 Inventory</button>
+    <button onclick="switchTab('sales')">💰 Sales</button>
+  </div>
+
+  <!-- Date Range (for sales) -->
+  <div id="date-range-row" style="display:none;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:20px;background:var(--white);padding:16px;border-radius:var(--radius);border:1px solid var(--border)">
+    <label style="font-weight:600">From:</label>
+    <input type="date" id="date-from" style="padding:8px 12px;border-radius:8px;border:1.5px solid var(--border);font-family:var(--font-body)">
+    <label style="font-weight:600">To:</label>
+    <input type="date" id="date-to" style="padding:8px 12px;border-radius:8px;border:1.5px solid var(--border);font-family:var(--font-body)">
+    <button class="btn btn-primary btn-sm" id="btn-apply-date">Apply</button>
+    <button class="btn btn-outline btn-sm" id="btn-reset-date">Reset</button>
+  </div>
+
+  <div id="report-content">
+    <div class="loader"><div class="spinner"></div></div>
+  </div>
+</div>
+
+<div id="toast-container"></div>
+<script src="../js/firebase-config.js"></script>
+<script src="../js/auth.js"></script>
+<script src="../js/db-service.js"></script>
+<script src="../js/ui-helpers.js"></script>
+<script>
+requireAdmin('../index.html');
+let currentTab = 'customer';
+let allOrders = [], allCustomers = [], allProducts = [], categories = [];
+
+onAuthReady(async user => {
+  if (!user || !isAdmin(user)) return;
+  [allOrders, allCustomers, allProducts, categories] = await Promise.all([
+    orderService.getAll(),
+    customerService.getAll(),
+    productService.getAll(true),
+    categoryService.getAll()
+  ]);
+  // Default dates (last 30 days)
+  const now = new Date();
+  const ago = new Date(now); ago.setDate(now.getDate() - 30);
+  document.getElementById('date-from').value = ago.toISOString().split('T')[0];
+  document.getElementById('date-to').value   = now.toISOString().split('T')[0];
+  renderTab();
+});
+
+function switchTab(tab) {
+  currentTab = tab;
+  document.querySelectorAll('.auth-tabs button').forEach((b,i) => b.classList.toggle('active', ['customer','inventory','sales'][i] === tab));
+  document.getElementById('date-range-row').style.display = tab === 'sales' ? 'flex' : 'none';
+  renderTab();
+}
+
+document.getElementById('btn-apply-date').onclick = renderTab;
+document.getElementById('btn-reset-date').onclick = () => {
+  const now = new Date(), ago = new Date(now);
+  ago.setDate(now.getDate() - 30);
+  document.getElementById('date-from').value = ago.toISOString().split('T')[0];
+  document.getElementById('date-to').value   = now.toISOString().split('T')[0];
+  renderTab();
+};
+
+function renderTab() {
+  if      (currentTab === 'customer')  renderCustomerReport();
+  else if (currentTab === 'inventory') renderInventoryReport();
+  else if (currentTab === 'sales')     renderSalesReport();
+}
+
+/* -------- CUSTOMER REPORTS -------- */
+function renderCustomerReport() {
+  const c = document.getElementById('report-content');
+  // Sort by total spend
+  const custSpend = allCustomers.map(cust => {
+    const orders = allOrders.filter(o => o.uid === cust.id);
+    return { ...cust, totalSpend: orders.reduce((s,o) => s+o.total, 0), orderCount: orders.length };
+  }).sort((a,b) => b.totalSpend - a.totalSpend);
+  const top10 = custSpend.slice(0, 10);
+
+  // Cash vs Credit
+  const cashOrders   = allOrders.filter(o => o.paymentMethod === 'cash');
+  const creditOrders = allOrders.filter(o => o.paymentMethod === 'credit');
+
+  c.innerHTML = `
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-bottom:24px">
+      <div class="stat-card green"><div class="icon">💵</div><div class="val">${rupee(cashOrders.reduce((s,o)=>s+o.total,0))}</div><div class="label">Cash Sales (${cashOrders.length} orders)</div></div>
+      <div class="stat-card blue"><div class="icon">💳</div><div class="val">${rupee(creditOrders.reduce((s,o)=>s+o.total,0))}</div><div class="label">Credit Sales (${creditOrders.length} orders)</div></div>
+    </div>
+
+    <h3 style="font-family:var(--font-head);margin-bottom:12px">👥 All Customers</h3>
+    <div class="table-wrap" style="margin-bottom:28px">
+      <table>
+        <thead><tr><th>Name</th><th>Email</th><th>Mobile</th><th>Orders</th><th>Total Spend</th><th>Credit Limit</th><th>Credit Used</th></tr></thead>
+        <tbody>${custSpend.map(c=>`<tr>
+          <td><strong>${c.name||'—'}</strong></td>
+          <td>${c.email}</td>
+          <td>${c.mob||'—'}</td>
+          <td style="text-align:center"><strong>${c.orderCount}</strong></td>
+          <td style="color:var(--crimson);font-weight:700">${rupee(c.totalSpend)}</td>
+          <td>${rupee(c.creditLimit||DEFAULT_CREDIT_LIMIT)}</td>
+          <td style="color:var(--gold)">${rupee(c.creditUsed||0)}</td>
+        </tr>`).join('')}</tbody>
+      </table>
+    </div>
+
+    <h3 style="font-family:var(--font-head);margin-bottom:12px">🏆 Top 10 Customers by Spend</h3>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Rank</th><th>Name</th><th>Email</th><th>Orders</th><th>Total Spend</th></tr></thead>
+        <tbody>${top10.map((c,i)=>`<tr>
+          <td><span style="font-weight:800;color:${i<3?'var(--gold)':'var(--muted)'}">#${i+1}</span></td>
+          <td><strong>${c.name||'—'}</strong></td>
+          <td>${c.email}</td>
+          <td style="text-align:center">${c.orderCount}</td>
+          <td style="color:var(--crimson);font-weight:700">${rupee(c.totalSpend)}</td>
+        </tr>`).join('')}</tbody>
+      </table>
+    </div>`;
+}
+
+/* -------- INVENTORY REPORTS -------- */
+function renderInventoryReport() {
+  const c = document.getElementById('report-content');
+  const active   = allProducts.filter(p => p.active);
+  const highStock = active.filter(p => p.qty > 100).sort((a,b) => b.qty - a.qty);
+  const lowStock  = active.filter(p => p.qty > 0 && p.qty < 15).sort((a,b) => a.qty - b.qty);
+  const outStock  = active.filter(p => p.qty === 0);
+
+  function getCatName(id) { const cat = categories.find(x=>x.id===id); return cat?cat.name:'—'; }
+
+  // Category-wise
+  const catWise = categories.map(cat => {
+    const prods = active.filter(p => p.catId === cat.id);
+    return { name: cat.name, count: prods.length, totalQty: prods.reduce((s,p)=>s+p.qty,0) };
+  }).filter(c => c.count > 0).sort((a,b) => b.totalQty - a.totalQty);
+
+  c.innerHTML = `
+    <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:24px">
+      <div class="stat-card blue"><div class="icon">📦</div><div class="val">${active.length}</div><div class="label">Active Products</div></div>
+      <div class="stat-card green"><div class="icon">📈</div><div class="val">${highStock.length}</div><div class="label">High Stock (&gt;100)</div></div>
+      <div class="stat-card gold"><div class="icon">⚠️</div><div class="val">${lowStock.length}</div><div class="label">Low Stock (&lt;15)</div></div>
+      <div class="stat-card red"><div class="icon">❌</div><div class="val">${outStock.length}</div><div class="label">Out of Stock</div></div>
+    </div>
+
+    <h3 style="font-family:var(--font-head);margin-bottom:12px">📂 Category-wise Stock</h3>
+    <div class="table-wrap" style="margin-bottom:24px">
+      <table>
+        <thead><tr><th>Category</th><th>Products</th><th>Total Units</th></tr></thead>
+        <tbody>${catWise.map(c=>`<tr><td><strong>${c.name}</strong></td><td>${c.count}</td><td style="font-weight:700">${c.totalQty}</td></tr>`).join('')}</tbody>
+      </table>
+    </div>
+
+    ${highStock.length ? `
+    <h3 style="font-family:var(--font-head);margin-bottom:12px">📈 High Stock Items</h3>
+    <div class="table-wrap" style="margin-bottom:24px">
+      <table>
+        <thead><tr><th>Product</th><th>Category</th><th>Price</th><th>Stock</th></tr></thead>
+        <tbody>${highStock.map(p=>`<tr><td><strong>${p.title}</strong></td><td>${getCatName(p.catId)}</td><td>${rupee(p.price)}</td><td style="color:var(--green);font-weight:700">${p.qty}</td></tr>`).join('')}</tbody>
+      </table>
+    </div>` : ''}
+
+    ${lowStock.length ? `
+    <h3 style="font-family:var(--font-head);margin-bottom:12px">⚠️ Low Stock Items (Need Reorder)</h3>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Product</th><th>Category</th><th>Price</th><th>Stock</th></tr></thead>
+        <tbody>${lowStock.map(p=>`<tr><td><strong>${p.title}</strong></td><td>${getCatName(p.catId)}</td><td>${rupee(p.price)}</td><td style="color:var(--gold);font-weight:700">${p.qty}</td></tr>`).join('')}</tbody>
+      </table>
+    </div>` : ''}`;
+}
+
+/* -------- SALES REPORTS -------- */
+function renderSalesReport() {
+  const c = document.getElementById('report-content');
+  const from = new Date(document.getElementById('date-from').value);
+  const to   = new Date(document.getElementById('date-to').value);
+  to.setHours(23,59,59,999);
+
+  const rangeOrders = allOrders.filter(o => {
+    const d = o.placedAt?.toDate ? o.placedAt.toDate() : new Date(o.placedAt);
+    return d >= from && d <= to;
+  });
+
+  const cashOrders   = rangeOrders.filter(o => o.paymentMethod === 'cash');
+  const creditOrders = rangeOrders.filter(o => o.paymentMethod === 'credit');
+
+  // Category-wise sales
+  const catSales = {};
+  rangeOrders.forEach(o => {
+    o.items.forEach(item => {
+      // Match product to category
+      const prod = allProducts.find(p => p.id === item.productId);
+      const catId = prod?.catId || 'unknown';
+      if (!catSales[catId]) catSales[catId] = { revenue: 0, units: 0 };
+      catSales[catId].revenue += item.price * item.qty;
+      catSales[catId].units   += item.qty;
+    });
+  });
+  const catSalesArr = Object.entries(catSales).map(([catId, data]) => ({
+    catName: categories.find(c=>c.id===catId)?.name || catId,
+    ...data
+  })).sort((a,b) => b.revenue - a.revenue);
+
+  // Item sales analytics
+  const itemSales = {};
+  rangeOrders.forEach(o => {
+    o.items.forEach(item => {
+      if (!itemSales[item.productId]) itemSales[item.productId] = { title: item.title, units: 0, revenue: 0 };
+      itemSales[item.productId].units   += item.qty;
+      itemSales[item.productId].revenue += item.price * item.qty;
+    });
+  });
+  const itemArr = Object.values(itemSales).sort((a,b) => b.units - a.units);
+  const top10  = itemArr.slice(0, 10);
+  const bot10  = [...itemArr].sort((a,b) => a.units - b.units).slice(0, 10);
+
+  c.innerHTML = `
+    <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:24px">
+      <div class="stat-card blue"><div class="icon">🛒</div><div class="val">${rangeOrders.length}</div><div class="label">Total Orders</div></div>
+      <div class="stat-card red"><div class="icon">💰</div><div class="val">${rupee(rangeOrders.reduce((s,o)=>s+o.total,0))}</div><div class="label">Total Revenue</div></div>
+      <div class="stat-card green"><div class="icon">💵</div><div class="val">${rupee(cashOrders.reduce((s,o)=>s+o.total,0))}</div><div class="label">Cash (${cashOrders.length})</div></div>
+      <div class="stat-card gold"><div class="icon">💳</div><div class="val">${rupee(creditOrders.reduce((s,o)=>s+o.total,0))}</div><div class="label">Credit (${creditOrders.length})</div></div>
+    </div>
+
+    ${catSalesArr.length ? `
+    <h3 style="font-family:var(--font-head);margin-bottom:12px">📂 Category-wise Sales</h3>
+    <div class="table-wrap" style="margin-bottom:24px">
+      <table>
+        <thead><tr><th>Category</th><th>Units Sold</th><th>Revenue</th></tr></thead>
+        <tbody>${catSalesArr.map(c=>`<tr><td><strong>${c.catName}</strong></td><td>${c.units}</td><td style="color:var(--crimson);font-weight:700">${rupee(c.revenue)}</td></tr>`).join('')}</tbody>
+      </table>
+    </div>` : ''}
+
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:24px;margin-bottom:24px">
+      <div>
+        <h3 style="font-family:var(--font-head);margin-bottom:12px">🏆 Top 10 Selling Items</h3>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Rank</th><th>Product</th><th>Units</th><th>Revenue</th></tr></thead>
+            <tbody>${top10.map((p,i)=>`<tr>
+              <td><strong style="color:${i<3?'var(--gold)':'var(--muted)'}">#${i+1}</strong></td>
+              <td>${p.title}</td>
+              <td style="text-align:center;font-weight:700">${p.units}</td>
+              <td style="color:var(--green)">${rupee(p.revenue)}</td>
+            </tr>`).join('')}</tbody>
+          </table>
+        </div>
+      </div>
+      <div>
+        <h3 style="font-family:var(--font-head);margin-bottom:12px">📉 Bottom 10 Selling Items</h3>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Rank</th><th>Product</th><th>Units</th><th>Revenue</th></tr></thead>
+            <tbody>${bot10.map((p,i)=>`<tr>
+              <td><strong style="color:var(--muted)">#${i+1}</strong></td>
+              <td>${p.title}</td>
+              <td style="text-align:center;font-weight:700;color:var(--crimson)">${p.units}</td>
+              <td>${rupee(p.revenue)}</td>
+            </tr>`).join('')}</tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <h3 style="font-family:var(--font-head);margin-bottom:12px">📋 All Orders in Range</h3>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Order ID</th><th>Customer</th><th>Items</th><th>Payment</th><th>Total</th><th>Date</th></tr></thead>
+        <tbody>${rangeOrders.map(o=>`<tr>
+          <td><strong>${o.orderId}</strong></td>
+          <td>${o.customerName}</td>
+          <td style="text-align:center">${o.items.length}</td>
+          <td><span class="status-badge ${o.paymentMethod==='cash'?'badge-active':'badge-inactive'}">${o.paymentMethod}</span></td>
+          <td style="color:var(--crimson);font-weight:700">${rupee(o.total)}</td>
+          <td>${fmtDateTime(o.placedAt)}</td>
+        </tr>`).join('')}</tbody>
+      </table>
+    </div>`;
+}
+</script>
+</body>
+</html>

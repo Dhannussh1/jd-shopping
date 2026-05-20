@@ -1,0 +1,380 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Shop – JD Shopping</title>
+  <link rel="stylesheet" href="../css/style.css">
+  <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-auth-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore-compat.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/axios/dist/axios.min.js"></script>
+</head>
+<body>
+
+<!-- NAVBAR -->
+<nav class="navbar">
+  <a class="logo" href="shop.html">🛍 <span>JD</span> Shopping</a>
+  <div class="nav-links">
+    <a href="shop.html" class="active">Shop</a>
+    <a href="orders.html">My Orders</a>
+    <button class="cart-badge" id="btn-cart">
+      🛒 Cart <span class="badge cart-count">0</span>
+    </button>
+    <div class="user-avatar" id="user-avatar">U</div>
+    <button onclick="signOut()">Logout</button>
+  </div>
+</nav>
+
+<!-- CART SIDEBAR -->
+<div class="cart-overlay" id="cart-overlay" onclick="closeCart()"></div>
+<div class="cart-sidebar" id="cart-sidebar">
+  <div class="cart-head">
+    <h3>🛒 Your Cart</h3>
+    <button onclick="closeCart()">✕</button>
+  </div>
+  <div class="cart-items" id="cart-items-list">
+    <div class="empty-cart"><div class="icon">🛒</div><p>Your cart is empty</p></div>
+  </div>
+  <div class="cart-foot">
+    <div class="cart-total"><span>Total</span><span id="cart-total-val">₹0.00</span></div>
+    <button class="btn btn-primary btn-full" id="btn-checkout">Proceed to Checkout</button>
+  </div>
+</div>
+
+<!-- CHECKOUT MODAL -->
+<div class="modal-overlay" id="checkout-modal">
+  <div class="modal">
+    <h3>💳 Payment</h3>
+    <div id="checkout-summary" style="background:var(--off);border-radius:8px;padding:12px;margin-bottom:20px;font-size:.88rem;max-height:160px;overflow-y:auto"></div>
+    <p style="font-weight:600;margin-bottom:12px">Select Payment Method</p>
+    <div class="payment-options">
+      <div class="payment-opt" id="pay-cash" onclick="selectPayment('cash')">
+        <div class="icon">💵</div>Cash
+      </div>
+      <div class="payment-opt" id="pay-credit" onclick="selectPayment('credit')">
+        <div class="icon">💳</div>Credit
+      </div>
+    </div>
+    <div class="credit-info" id="credit-info" style="display:none">
+      Available Credit: <strong id="avail-credit">₹0</strong>
+    </div>
+    <div style="display:flex;gap:12px;justify-content:flex-end">
+      <button class="btn btn-outline" onclick="closeModal('checkout-modal')">Cancel</button>
+      <button class="btn btn-primary" id="btn-place-order">Place Order</button>
+    </div>
+  </div>
+</div>
+
+<!-- BILL MODAL -->
+<div class="modal-overlay" id="bill-modal">
+  <div class="modal" style="max-width:600px">
+    <h3>🧾 Order Confirmed!</h3>
+    <div id="bill-content" style="margin:16px 0;border:1px solid var(--border);border-radius:8px;padding:16px;max-height:300px;overflow-y:auto"></div>
+    <div style="display:flex;gap:12px;justify-content:flex-end">
+      <button class="btn btn-outline" onclick="closeModal('bill-modal')">Close</button>
+      <button class="btn btn-secondary" id="btn-print-bill">🖨 Print Bill</button>
+    </div>
+  </div>
+</div>
+
+<!-- MAIN CONTENT -->
+<div class="page-wrapper">
+  <!-- Hero -->
+  <div class="hero">
+    <h1>Shop Smarter, <span>Live Better</span></h1>
+    <p>Discover thousands of products across all categories. Fast delivery, great prices.</p>
+    <div class="search-bar">
+      <input type="text" id="search-input" placeholder="Search products…">
+      <button class="btn btn-primary" id="btn-search">🔍 Search</button>
+    </div>
+  </div>
+
+  <!-- Category Filters -->
+  <div class="filters-row" id="cat-filters">
+    <div class="cat-chip active" data-cat="">All Categories</div>
+  </div>
+
+  <!-- Sort + count -->
+  <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:16px;flex-wrap:wrap;gap:8px">
+    <span id="product-count" style="color:var(--muted);font-size:.88rem"></span>
+    <select id="sort-select" style="padding:8px 12px;border-radius:8px;border:1.5px solid var(--border);font-family:var(--font-body);font-size:.88rem">
+      <option value="default">Sort: Default</option>
+      <option value="price-asc">Price: Low to High</option>
+      <option value="price-desc">Price: High to Low</option>
+      <option value="name">Name A-Z</option>
+    </select>
+  </div>
+
+  <!-- Product Grid -->
+  <div class="product-grid" id="product-grid">
+    <div class="loader"><div class="spinner"></div></div>
+  </div>
+
+  <!-- Pagination -->
+  <div class="pagination" id="pagination"></div>
+</div>
+
+<div id="toast-container"></div>
+
+<script src="../js/firebase-config.js"></script>
+<script src="../js/auth.js"></script>
+<script src="../js/db-service.js"></script>
+<script src="../js/ui-helpers.js"></script>
+<script>
+let currentUser = null, customerDoc = null;
+let allProducts = [], filteredProducts = [], categories = [];
+let currentCat = '', currentPage = 1;
+const PER_PAGE = 12;
+let selectedPayment = 'cash', lastOrder = null;
+
+// ---- INIT ----
+requireAuth('../index.html');
+onAuthReady(async user => {
+  if (!user) return;
+  if (isAdmin(user)) { window.location.href = 'admin-dashboard.html'; return; }
+  currentUser = user;
+
+  // Avatar
+  const av = document.getElementById('user-avatar');
+  if (user.photoURL) av.innerHTML = `<img src="${user.photoURL}">`;
+  else av.textContent = (user.displayName || user.email)[0].toUpperCase();
+
+  // Load data
+  [categories, allProducts, customerDoc] = await Promise.all([
+    categoryService.getAll(),
+    productService.getAll(),
+    customerService.getById(user.uid)
+  ]);
+
+  renderCategoryChips();
+  applyFilters();
+  initCartBadge(user.uid);
+  renderCartSidebar();
+});
+
+// ---- CATEGORIES ----
+function renderCategoryChips() {
+  const row = document.getElementById('cat-filters');
+  row.innerHTML = '<div class="cat-chip active" data-cat="">All Categories</div>';
+  categories.forEach(c => {
+    row.innerHTML += `<div class="cat-chip" data-cat="${c.id}">${c.name}</div>`;
+  });
+  row.querySelectorAll('.cat-chip').forEach(chip => {
+    chip.onclick = () => {
+      row.querySelectorAll('.cat-chip').forEach(c => c.classList.remove('active'));
+      chip.classList.add('active');
+      currentCat = chip.dataset.cat;
+      currentPage = 1;
+      applyFilters();
+    };
+  });
+}
+
+// ---- FILTERS & SORT ----
+function applyFilters() {
+  const term = document.getElementById('search-input').value.toLowerCase();
+  let items = allProducts.filter(p =>
+    (!currentCat || p.catId === currentCat) &&
+    (!term || p.title.toLowerCase().includes(term) || (p.description||'').toLowerCase().includes(term))
+  );
+  const sort = document.getElementById('sort-select').value;
+  if (sort === 'price-asc')  items.sort((a,b) => a.price - b.price);
+  if (sort === 'price-desc') items.sort((a,b) => b.price - a.price);
+  if (sort === 'name')       items.sort((a,b) => a.title.localeCompare(b.title));
+  filteredProducts = items;
+  document.getElementById('product-count').textContent = `${items.length} product${items.length !== 1 ? 's' : ''} found`;
+  renderGrid();
+}
+
+document.getElementById('btn-search').onclick = () => { currentPage = 1; applyFilters(); };
+document.getElementById('search-input').addEventListener('keypress', e => { if (e.key === 'Enter') applyFilters(); });
+document.getElementById('sort-select').onchange = applyFilters;
+
+// ---- PRODUCT GRID ----
+function getCatName(id) {
+  const c = categories.find(x => x.id === id);
+  return c ? c.name : '';
+}
+
+function renderGrid() {
+  const grid   = document.getElementById('product-grid');
+  const paged  = paginate(filteredProducts, currentPage, PER_PAGE);
+  if (!paged.length) { emptyState(grid, '📦', 'No products found', 'Try a different search or category'); renderPagination(document.getElementById('pagination'), 0, 1, PER_PAGE, () => {}); return; }
+  grid.innerHTML = paged.map(p => `
+    <div class="product-card">
+      <div class="img-wrap">
+        ${p.imageUrl ? `<img src="${p.imageUrl}" alt="${p.title}" onerror="this.style.display='none';this.nextElementSibling.style.display='flex'">` : ''}
+        <div class="no-img" style="${p.imageUrl ? 'display:none' : ''}">🛍</div>
+        ${p.catId ? `<span class="badge-cat">${getCatName(p.catId)}</span>` : ''}
+        ${p.qty < 15 && p.qty > 0 ? `<span class="badge-low">Low Stock</span>` : ''}
+        ${p.qty <= 0 ? `<span class="badge-low" style="background:var(--crimson);color:#fff">Out of Stock</span>` : ''}
+      </div>
+      <div class="card-body">
+        <div class="card-title">${p.title}</div>
+        <div class="card-desc">${(p.description || '').substring(0, 80)}${p.description && p.description.length > 80 ? '...' : ''}</div>
+        <div class="card-footer">
+          <div>
+            <div class="price">${rupee(p.price)}</div>
+            <div class="stock">Stock: ${p.qty}</div>
+          </div>
+          ${p.qty > 0 ? `
+          <div class="qty-control">
+            <button onclick="addToCart('${p.id}',1)">＋ Add</button>
+          </div>` : `<span style="color:var(--muted);font-size:.8rem">Unavailable</span>`}
+        </div>
+      </div>
+    </div>`).join('');
+
+  renderPagination(document.getElementById('pagination'), filteredProducts.length, currentPage, PER_PAGE, p => { currentPage = p; renderGrid(); window.scrollTo({top:0,behavior:'smooth'}); });
+}
+
+// ---- CART ----
+async function addToCart(productId, qty = 1) {
+  if (!currentUser) return;
+  const product = allProducts.find(p => p.id === productId);
+  if (!product) return;
+  try {
+    await cartService.add(currentUser.uid, product, qty);
+    showToast(`${product.title} added to cart`, 'success');
+    renderCartSidebar();
+  } catch(e) { showToast(e.message, 'error'); }
+}
+
+async function renderCartSidebar() {
+  if (!currentUser) return;
+  const items = await cartService.get(currentUser.uid);
+  const list  = document.getElementById('cart-items-list');
+  updateCartBadge(items.reduce((s,i) => s + i.qty, 0));
+  document.getElementById('cart-total-val').textContent = rupee(cartService.total(items));
+
+  if (!items.length) {
+    list.innerHTML = '<div class="empty-cart"><div class="icon">🛒</div><p>Your cart is empty</p></div>';
+    return;
+  }
+  list.innerHTML = items.map(item => `
+    <div class="cart-item">
+      ${item.imageUrl ? `<img src="${item.imageUrl}" alt="${item.title}">` : '<div style="width:60px;height:60px;background:var(--off);border-radius:8px;display:flex;align-items:center;justify-content:center;font-size:24px">🛍</div>'}
+      <div class="cart-item-info" style="flex:1">
+        <div class="name">${item.title}</div>
+        <div class="price">${rupee(item.price)} × ${item.qty}</div>
+        <div style="display:flex;align-items:center;gap:6px;margin-top:6px">
+          <button style="width:24px;height:24px;border-radius:4px;border:1px solid var(--border);background:var(--off);cursor:pointer" onclick="changeQty('${item.productId}',${item.qty - 1})">−</button>
+          <span style="font-weight:600;min-width:20px;text-align:center">${item.qty}</span>
+          <button style="width:24px;height:24px;border-radius:4px;border:1px solid var(--border);background:var(--off);cursor:pointer" onclick="changeQty('${item.productId}',${item.qty + 1})">+</button>
+          <button style="margin-left:auto;background:none;border:none;color:var(--crimson);cursor:pointer;font-size:1rem" onclick="removeFromCart('${item.productId}')">🗑</button>
+        </div>
+      </div>
+    </div>`).join('');
+}
+
+async function changeQty(productId, qty) {
+  await cartService.updateQty(currentUser.uid, productId, qty);
+  renderCartSidebar();
+}
+async function removeFromCart(productId) {
+  await cartService.remove(currentUser.uid, productId);
+  renderCartSidebar();
+  showToast('Item removed', 'info');
+}
+
+function openCart() {
+  document.getElementById('cart-sidebar').classList.add('open');
+  document.getElementById('cart-overlay').classList.add('open');
+}
+function closeCart() {
+  document.getElementById('cart-sidebar').classList.remove('open');
+  document.getElementById('cart-overlay').classList.remove('open');
+}
+document.getElementById('btn-cart').onclick = openCart;
+
+// ---- CHECKOUT ----
+document.getElementById('btn-checkout').onclick = async () => {
+  if (!currentUser) return;
+  const items = await cartService.get(currentUser.uid);
+  if (!items.length) return showToast('Cart is empty', 'error');
+  closeCart();
+
+  // Summary
+  const summaryDiv = document.getElementById('checkout-summary');
+  summaryDiv.innerHTML = items.map(i => `
+    <div style="display:flex;justify-content:space-between;padding:4px 0;border-bottom:1px solid var(--border)">
+      <span>${i.title} × ${i.qty}</span><strong>${rupee(i.price * i.qty)}</strong>
+    </div>`).join('') +
+    `<div style="display:flex;justify-content:space-between;padding:8px 0;font-weight:700;font-size:1rem">
+      <span>Total</span><strong style="color:var(--crimson)">${rupee(cartService.total(items))}</strong>
+    </div>`;
+
+  // Credit info
+  const avail = (customerDoc?.creditLimit || DEFAULT_CREDIT_LIMIT) - (customerDoc?.creditUsed || 0);
+  document.getElementById('avail-credit').textContent = rupee(Math.max(0, avail));
+
+  selectPayment('cash');
+  openModal('checkout-modal');
+};
+
+function selectPayment(method) {
+  selectedPayment = method;
+  document.getElementById('pay-cash').classList.toggle('selected', method === 'cash');
+  document.getElementById('pay-credit').classList.toggle('selected', method === 'credit');
+  document.getElementById('credit-info').style.display = method === 'credit' ? '' : 'none';
+}
+
+document.getElementById('btn-place-order').onclick = async () => {
+  const items = await cartService.get(currentUser.uid);
+  if (!items.length) return;
+  const total = cartService.total(items);
+
+  // Credit check
+  if (selectedPayment === 'credit') {
+    const avail = (customerDoc?.creditLimit || DEFAULT_CREDIT_LIMIT) - (customerDoc?.creditUsed || 0);
+    if (total > avail) return showToast(`Insufficient credit. Available: ${rupee(avail)}`, 'error');
+  }
+
+  try {
+    document.getElementById('btn-place-order').disabled = true;
+    document.getElementById('btn-place-order').textContent = 'Processing…';
+    lastOrder = await orderService.place(currentUser.uid, customerDoc, items, selectedPayment);
+    if (selectedPayment === 'credit' && customerDoc) customerDoc.creditUsed = (customerDoc.creditUsed || 0) + total;
+    closeModal('checkout-modal');
+    showBill(lastOrder);
+    renderCartSidebar();
+    // Refresh stock
+    allProducts = await productService.getAll();
+    applyFilters();
+  } catch(e) {
+    showToast(e.message, 'error');
+  } finally {
+    document.getElementById('btn-place-order').disabled = false;
+    document.getElementById('btn-place-order').textContent = 'Place Order';
+  }
+};
+
+function showBill(order) {
+  const billDiv = document.getElementById('bill-content');
+  billDiv.innerHTML = `
+    <div style="font-size:.85rem">
+      <div style="display:flex;justify-content:space-between;margin-bottom:8px">
+        <span><b>Order ID:</b> ${order.orderId}</span>
+        <span><b>Date:</b> ${new Date().toLocaleString()}</span>
+      </div>
+      <div style="margin-bottom:8px"><b>Payment:</b> ${order.paymentMethod === 'credit' ? 'Credit' : 'Cash'}</div>
+      <table style="width:100%;border-collapse:collapse;font-size:.82rem">
+        <thead><tr style="background:var(--off)">
+          <th style="padding:6px;text-align:left">Item</th>
+          <th style="padding:6px;text-align:center">Qty</th>
+          <th style="padding:6px;text-align:right">Price</th>
+          <th style="padding:6px;text-align:right">Subtotal</th>
+        </tr></thead>
+        <tbody>${order.items.map(i=>`<tr><td style="padding:6px">${i.title}</td><td style="padding:6px;text-align:center">${i.qty}</td><td style="padding:6px;text-align:right">${rupee(i.price)}</td><td style="padding:6px;text-align:right">${rupee(i.price*i.qty)}</td></tr>`).join('')}</tbody>
+      </table>
+      <div style="text-align:right;font-size:1.1rem;font-weight:800;color:var(--crimson);margin-top:10px">Total: ${rupee(order.total)}</div>
+    </div>`;
+  openModal('bill-modal');
+  showToast('Order placed successfully! 🎉', 'success');
+}
+
+document.getElementById('btn-print-bill').onclick = () => { if (lastOrder) printBill(lastOrder); };
+</script>
+</body>
+</html>

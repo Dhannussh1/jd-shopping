@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>JD Shopping – Login</title>
+  <link rel="stylesheet" href="css/style.css">
+  <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-auth-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore-compat.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/axios/dist/axios.min.js"></script>
+</head>
+<body>
+<div class="auth-page">
+  <!-- Banner -->
+  <div class="auth-banner">
+    <div style="position:relative;z-index:1">
+      <div style="font-size:48px;margin-bottom:16px">🛍️</div>
+      <h1>JD Shopping</h1>
+      <p>Your premium destination for everything you need – fast, reliable, and affordable.</p>
+      <ul class="features">
+        <li>✅ Thousands of products across categories</li>
+        <li>✅ Cash & Credit payment options</li>
+        <li>✅ Instant order history & e-bills</li>
+        <li>✅ Real-time stock updates</li>
+        <li>✅ Secure Firebase-powered backend</li>
+      </ul>
+    </div>
+  </div>
+
+  <!-- Auth Panel -->
+  <div class="auth-panel">
+    <div class="auth-box">
+      <h2>Welcome Back 👋</h2>
+      <p class="sub">Sign in to continue shopping</p>
+
+      <!-- Google -->
+      <button class="btn btn-google" id="btn-google">
+        <img src="https://www.gstatic.com/firebasejs/ui/2.0.0/images/auth/google.svg" width="20" alt="G">
+        Continue with Google
+      </button>
+
+      <div class="divider">or use email</div>
+
+      <!-- Tabs -->
+      <div class="auth-tabs">
+        <button class="active" id="tab-signin">Sign In</button>
+        <button id="tab-signup">Sign Up</button>
+        <button id="tab-reset">Reset</button>
+      </div>
+
+      <!-- Sign In Form -->
+      <div id="form-signin">
+        <div class="form-group">
+          <label>Email</label>
+          <input type="email" id="si-email" placeholder="you@example.com">
+        </div>
+        <div class="form-group">
+          <label>Password</label>
+          <input type="password" id="si-pwd" placeholder="••••••••">
+        </div>
+        <button class="btn btn-primary btn-full" id="btn-signin">Sign In</button>
+      </div>
+
+      <!-- Sign Up Form -->
+      <div id="form-signup" style="display:none">
+        <div class="form-group">
+          <label>Full Name</label>
+          <input type="text" id="su-name" placeholder="John Doe">
+        </div>
+        <div class="form-group">
+          <label>Email</label>
+          <input type="email" id="su-email" placeholder="you@example.com">
+        </div>
+        <div class="form-group">
+          <label>Mobile</label>
+          <input type="tel" id="su-mob" placeholder="+91 9999999999">
+        </div>
+        <div class="form-group">
+          <label>Password</label>
+          <input type="password" id="su-pwd" placeholder="Min 6 characters">
+        </div>
+        <div class="form-group">
+          <label>Confirm Password</label>
+          <input type="password" id="su-pwd2" placeholder="••••••••">
+        </div>
+        <button class="btn btn-primary btn-full" id="btn-signup">Create Account</button>
+      </div>
+
+      <!-- Reset Form -->
+      <div id="form-reset" style="display:none">
+        <p style="color:var(--muted);font-size:.9rem;margin-bottom:16px">Enter your email and we'll send a reset link.</p>
+        <div class="form-group">
+          <label>Email</label>
+          <input type="email" id="rs-email" placeholder="you@example.com">
+        </div>
+        <button class="btn btn-primary btn-full" id="btn-reset">Send Reset Link</button>
+      </div>
+
+      <p style="text-align:center;font-size:.8rem;color:var(--muted);margin-top:20px">
+        By continuing you agree to our Terms of Service & Privacy Policy.
+      </p>
+    </div>
+  </div>
+</div>
+
+<div id="toast-container"></div>
+
+<script src="js/firebase-config.js"></script>
+<script src="js/auth.js"></script>
+<script src="js/ui-helpers.js"></script>
+<script>
+// Redirect if already logged in
+onAuthReady(user => {
+  if (user) {
+    window.location.href = isAdmin(user) ? 'pages/admin-dashboard.html' : 'pages/shop.html';
+  }
+});
+
+// Tab switching
+const tabs = { signin: 'form-signin', signup: 'form-signup', reset: 'form-reset' };
+['signin','signup','reset'].forEach(name => {
+  document.getElementById('tab-' + name).onclick = () => {
+    Object.values(tabs).forEach(f => document.getElementById(f).style.display = 'none');
+    document.querySelectorAll('.auth-tabs button').forEach(b => b.classList.remove('active'));
+    document.getElementById(tabs[name]).style.display = '';
+    document.getElementById('tab-' + name).classList.add('active');
+  };
+});
+
+// Google
+document.getElementById('btn-google').onclick = async () => {
+  try {
+    await signInWithGoogle();
+  } catch(e) { showToast(e.message, 'error'); }
+};
+
+// Sign In
+document.getElementById('btn-signin').onclick = async () => {
+  const email = document.getElementById('si-email').value.trim();
+  const pwd   = document.getElementById('si-pwd').value;
+  if (!email || !pwd) return showToast('Please fill all fields', 'error');
+  try {
+    await signInEmail(email, pwd);
+  } catch(e) { showToast(e.message, 'error'); }
+};
+
+// Sign Up
+document.getElementById('btn-signup').onclick = async () => {
+  const name  = document.getElementById('su-name').value.trim();
+  const email = document.getElementById('su-email').value.trim();
+  const mob   = document.getElementById('su-mob').value.trim();
+  const pwd   = document.getElementById('su-pwd').value;
+  const pwd2  = document.getElementById('su-pwd2').value;
+  if (!name || !email || !pwd) return showToast('All fields required', 'error');
+  if (pwd !== pwd2) return showToast('Passwords do not match', 'error');
+  if (pwd.length < 6) return showToast('Min 6 character password', 'error');
+  try {
+    await signUpEmail(name, email, mob, pwd);
+    showToast('Account created! Check email for verification.', 'success');
+  } catch(e) { showToast(e.message, 'error'); }
+};
+
+// Reset
+document.getElementById('btn-reset').onclick = async () => {
+  const email = document.getElementById('rs-email').value.trim();
+  if (!email) return showToast('Enter your email', 'error');
+  try {
+    await resetPassword(email);
+    showToast('Reset link sent! Check your inbox.', 'success');
+  } catch(e) { showToast(e.message, 'error'); }
+};
+
+// Enter key submit
+document.getElementById('si-pwd').addEventListener('keypress', e => {
+  if (e.key === 'Enter') document.getElementById('btn-signin').click();
+});
+</script>
+</body>
+</html>

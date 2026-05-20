@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Customers – JD Shopping Admin</title>
+  <link rel="stylesheet" href="../css/style.css">
+  <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-auth-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore-compat.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/axios/dist/axios.min.js"></script>
+</head>
+<body>
+<nav class="navbar">
+  <a class="logo" href="admin-dashboard.html">🛍 <span>JD</span> Admin</a>
+  <div class="nav-links">
+    <a href="admin-dashboard.html">Dashboard</a>
+    <a href="admin-products.html">Products</a>
+    <a href="admin-categories.html">Categories</a>
+    <a href="admin-customers.html" class="active">Customers</a>
+    <a href="admin-reports.html">Reports</a>
+    <button onclick="signOut()">Logout</button>
+  </div>
+</nav>
+
+<div class="page-wrapper">
+  <div class="page-header">
+    <h1>👥 Customers</h1>
+    <input type="text" id="cust-search" placeholder="Search by name or email…" style="padding:10px 16px;border-radius:8px;border:1.5px solid var(--border);font-family:var(--font-body);width:280px">
+  </div>
+
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Email</th>
+          <th>Mobile</th>
+          <th>Credit Limit</th>
+          <th>Credit Used</th>
+          <th>Available</th>
+          <th>Joined</th>
+          <th>Actions</th>
+        </tr>
+      </thead>
+      <tbody id="cust-tbody">
+        <tr><td colspan="8" style="text-align:center;padding:40px"><div class="spinner" style="margin:auto"></div></td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="pagination" id="pagination"></div>
+</div>
+
+<!-- Edit Credit Limit Modal -->
+<div class="modal-overlay" id="credit-modal">
+  <div class="modal" style="max-width:400px">
+    <h3>💳 Edit Credit Limit</h3>
+    <input type="hidden" id="edit-cust-id">
+    <p id="edit-cust-name" style="color:var(--muted);margin-bottom:16px;font-size:.9rem"></p>
+    <div class="form-group">
+      <label>Credit Limit (₹)</label>
+      <input type="number" id="cust-credit" min="0" step="100">
+    </div>
+    <div style="display:flex;gap:12px;justify-content:flex-end;margin-top:8px">
+      <button class="btn btn-outline" onclick="closeModal('credit-modal')">Cancel</button>
+      <button class="btn btn-primary" id="btn-save-credit">Update Limit</button>
+    </div>
+  </div>
+</div>
+
+<!-- Customer Orders Modal -->
+<div class="modal-overlay" id="orders-modal">
+  <div class="modal" style="max-width:640px;max-height:90vh;overflow-y:auto">
+    <h3 id="orders-modal-title">Customer Orders</h3>
+    <div id="orders-modal-body" style="margin-top:16px"></div>
+    <div style="text-align:right;margin-top:16px">
+      <button class="btn btn-outline" onclick="closeModal('orders-modal')">Close</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast-container"></div>
+<script src="../js/firebase-config.js"></script>
+<script src="../js/auth.js"></script>
+<script src="../js/db-service.js"></script>
+<script src="../js/ui-helpers.js"></script>
+<script>
+requireAdmin('../index.html');
+let allCustomers = [], filtered = [], currentPage = 1;
+const PER_PAGE = 10;
+
+onAuthReady(async user => {
+  if (!user || !isAdmin(user)) return;
+  await loadCustomers();
+});
+
+async function loadCustomers() {
+  allCustomers = await customerService.getAll();
+  applyFilter();
+}
+
+document.getElementById('cust-search').oninput = () => { currentPage = 1; applyFilter(); };
+
+function applyFilter() {
+  const term = document.getElementById('cust-search').value.toLowerCase();
+  filtered = allCustomers.filter(c =>
+    !term || c.name?.toLowerCase().includes(term) || c.email?.toLowerCase().includes(term)
+  );
+  renderTable();
+}
+
+function renderTable() {
+  const tbody = document.getElementById('cust-tbody');
+  const paged = paginate(filtered, currentPage, PER_PAGE);
+  if (!paged.length) {
+    tbody.innerHTML = '<tr><td colspan="8" style="text-align:center;padding:30px;color:var(--muted)">No customers found</td></tr>';
+    renderPagination(document.getElementById('pagination'), 0, 1, PER_PAGE, () => {});
+    return;
+  }
+  tbody.innerHTML = paged.map(c => {
+    const limit = c.creditLimit || DEFAULT_CREDIT_LIMIT;
+    const used  = c.creditUsed  || 0;
+    const avail = Math.max(0, limit - used);
+    return `<tr>
+      <td><strong>${c.name || '—'}</strong></td>
+      <td>${c.email}</td>
+      <td>${c.mob || '—'}</td>
+      <td style="font-weight:700">${rupee(limit)}</td>
+      <td style="color:var(--crimson)">${rupee(used)}</td>
+      <td style="color:var(--green);font-weight:700">${rupee(avail)}</td>
+      <td>${fmtDate(c.createdAt)}</td>
+      <td>
+        <div style="display:flex;gap:6px">
+          <button class="btn btn-sm btn-outline" onclick="openCreditModal('${c.id}','${(c.name||'').replace(/'/g,"\\'")}',${limit})">💳 Credit</button>
+          <button class="btn btn-sm btn-secondary" onclick="viewOrders('${c.id}','${(c.name||'').replace(/'/g,"\\'")}')">📦 Orders</button>
+        </div>
+      </td>
+    </tr>`;
+  }).join('');
+  renderPagination(document.getElementById('pagination'), filtered.length, currentPage, PER_PAGE, p => { currentPage = p; renderTable(); });
+}
+
+function openCreditModal(id, name, limit) {
+  document.getElementById('edit-cust-id').value       = id;
+  document.getElementById('edit-cust-name').textContent = `Customer: ${name}`;
+  document.getElementById('cust-credit').value        = limit;
+  openModal('credit-modal');
+}
+
+document.getElementById('btn-save-credit').onclick = async () => {
+  const id    = document.getElementById('edit-cust-id').value;
+  const limit = parseFloat(document.getElementById('cust-credit').value);
+  if (isNaN(limit) || limit < 0) return showToast('Enter valid credit limit', 'error');
+  try {
+    await customerService.updateCreditLimit(id, limit);
+    showToast('Credit limit updated', 'success');
+    closeModal('credit-modal');
+    await loadCustomers();
+  } catch(e) { showToast(e.message, 'error'); }
+};
+
+async function viewOrders(uid, name) {
+  document.getElementById('orders-modal-title').textContent = `📦 Orders – ${name}`;
+  const body = document.getElementById('orders-modal-body');
+  body.innerHTML = '<div class="loader"><div class="spinner"></div></div>';
+  openModal('orders-modal');
+  const orders = await orderService.getByUser(uid);
+  if (!orders.length) { body.innerHTML = '<p style="color:var(--muted);text-align:center;padding:20px">No orders yet</p>'; return; }
+  body.innerHTML = orders.map(o => `
+    <div class="order-card" style="margin-bottom:12px">
+      <div class="order-head">
+        <div><div class="order-id">${o.orderId}</div><div style="font-size:.78rem;color:var(--muted)">${fmtDateTime(o.placedAt)}</div></div>
+        <div style="display:flex;gap:8px;align-items:center">
+          <span class="status-badge badge-${o.paymentMethod==='credit'?'inactive':'active'}">${o.paymentMethod}</span>
+          <strong style="color:var(--crimson)">${rupee(o.total)}</strong>
+        </div>
+      </div>
+      <div class="order-items">
+        ${o.items.map(i=>`<div class="item-row"><span>${i.title} × ${i.qty}</span><span>${rupee(i.price*i.qty)}</span></div>`).join('')}
+      </div>
+    </div>`).join('');
+}
+</script>
+</body>
+</html>

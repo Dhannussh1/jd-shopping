@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Inventory – JD Shopping Admin</title>
+  <link rel="stylesheet" href="../css/style.css">
+  <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-auth-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore-compat.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/axios/dist/axios.min.js"></script>
+</head>
+<body>
+<nav class="navbar">
+  <a class="logo" href="admin-dashboard.html">🛍 <span>JD</span> Admin</a>
+  <div class="nav-links">
+    <a href="admin-dashboard.html">Dashboard</a>
+    <a href="admin-products.html" class="active">Products</a>
+    <a href="admin-categories.html">Categories</a>
+    <a href="admin-customers.html">Customers</a>
+    <a href="admin-reports.html">Reports</a>
+    <button onclick="signOut()">Logout</button>
+  </div>
+</nav>
+
+<div class="page-wrapper">
+  <div class="page-header">
+    <h1>📦 Product Inventory</h1>
+    <button class="btn btn-primary" onclick="openProductModal()">＋ Add Product</button>
+  </div>
+
+  <!-- Filters -->
+  <div style="display:flex;gap:12px;flex-wrap:wrap;margin-bottom:20px;align-items:center">
+    <input type="text" id="search-input" placeholder="Search products…" style="padding:10px 16px;border-radius:8px;border:1.5px solid var(--border);font-family:var(--font-body);width:240px">
+    <select id="cat-filter" style="padding:10px 16px;border-radius:8px;border:1.5px solid var(--border);font-family:var(--font-body)">
+      <option value="">All Categories</option>
+    </select>
+    <select id="status-filter" style="padding:10px 16px;border-radius:8px;border:1.5px solid var(--border);font-family:var(--font-body)">
+      <option value="">All Status</option>
+      <option value="active">Active</option>
+      <option value="inactive">Inactive</option>
+    </select>
+    <select id="stock-filter" style="padding:10px 16px;border-radius:8px;border:1.5px solid var(--border);font-family:var(--font-body)">
+      <option value="">All Stock</option>
+      <option value="high">High (>100)</option>
+      <option value="low">Low (<15)</option>
+      <option value="out">Out of Stock</option>
+    </select>
+  </div>
+
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Image</th>
+          <th>Title</th>
+          <th>Category</th>
+          <th>Description</th>
+          <th>Price</th>
+          <th>Stock</th>
+          <th>Status</th>
+          <th>Actions</th>
+        </tr>
+      </thead>
+      <tbody id="product-tbody">
+        <tr><td colspan="8" style="text-align:center;padding:40px"><div class="spinner" style="margin:auto"></div></td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="pagination" id="pagination"></div>
+</div>
+
+<!-- Add/Edit Modal -->
+<div class="modal-overlay" id="product-modal">
+  <div class="modal" style="max-width:560px;max-height:90vh;overflow-y:auto">
+    <h3 id="modal-title">Add Product</h3>
+    <input type="hidden" id="edit-id">
+    <div class="form-group">
+      <label>Title *</label>
+      <input type="text" id="p-title" placeholder="Product name">
+    </div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
+      <div class="form-group">
+        <label>Category *</label>
+        <select id="p-cat"></select>
+      </div>
+      <div class="form-group">
+        <label>Price (₹) *</label>
+        <input type="number" id="p-price" placeholder="0.00" min="0" step="0.01">
+      </div>
+    </div>
+    <div class="form-group">
+      <label>Quantity *</label>
+      <input type="number" id="p-qty" placeholder="0" min="0">
+    </div>
+    <div class="form-group">
+      <label>Description</label>
+      <textarea id="p-desc" rows="3" placeholder="Product description…"></textarea>
+    </div>
+    <div class="form-group">
+      <label>Image URL</label>
+      <input type="url" id="p-img" placeholder="https://example.com/image.jpg">
+    </div>
+    <div style="display:flex;gap:12px;justify-content:flex-end;margin-top:8px">
+      <button class="btn btn-outline" onclick="closeModal('product-modal')">Cancel</button>
+      <button class="btn btn-primary" id="btn-save-product">Save</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast-container"></div>
+<script src="../js/firebase-config.js"></script>
+<script src="../js/auth.js"></script>
+<script src="../js/db-service.js"></script>
+<script src="../js/ui-helpers.js"></script>
+<script>
+requireAdmin('../index.html');
+
+let allProducts = [], categories = [], filtered = [], currentPage = 1;
+const PER_PAGE = 10;
+
+onAuthReady(async user => {
+  if (!user || !isAdmin(user)) return;
+  await loadData();
+});
+
+async function loadData() {
+  [categories, allProducts] = await Promise.all([
+    categoryService.getAll(),
+    productService.getAll(true)
+  ]);
+  // Populate cat filter & modal select
+  const catFilter  = document.getElementById('cat-filter');
+  const catSelect  = document.getElementById('p-cat');
+  const opts = categories.map(c => `<option value="${c.id}">${c.name}</option>`).join('');
+  catFilter.innerHTML  = '<option value="">All Categories</option>' + opts;
+  catSelect.innerHTML  = '<option value="">Select Category</option>' + opts;
+  applyFilters();
+}
+
+// ---- Filters ----
+['search-input','cat-filter','status-filter','stock-filter'].forEach(id => {
+  document.getElementById(id).addEventListener('input', () => { currentPage = 1; applyFilters(); });
+  document.getElementById(id).addEventListener('change', () => { currentPage = 1; applyFilters(); });
+});
+
+function applyFilters() {
+  const term   = document.getElementById('search-input').value.toLowerCase();
+  const cat    = document.getElementById('cat-filter').value;
+  const status = document.getElementById('status-filter').value;
+  const stock  = document.getElementById('stock-filter').value;
+  filtered = allProducts.filter(p => {
+    if (term && !p.title.toLowerCase().includes(term) && !(p.description||'').toLowerCase().includes(term)) return false;
+    if (cat && p.catId !== cat) return false;
+    if (status === 'active' && !p.active) return false;
+    if (status === 'inactive' && p.active) return false;
+    if (stock === 'high' && p.qty <= 100) return false;
+    if (stock === 'low' && (p.qty >= 15 || p.qty <= 0)) return false;
+    if (stock === 'out' && p.qty > 0) return false;
+    return true;
+  });
+  renderTable();
+}
+
+function getCatName(id) {
+  const c = categories.find(x => x.id === id);
+  return c ? c.name : '—';
+}
+
+function renderTable() {
+  const tbody = document.getElementById('product-tbody');
+  const paged = paginate(filtered, currentPage, PER_PAGE);
+  if (!paged.length) {
+    tbody.innerHTML = '<tr><td colspan="8" style="text-align:center;padding:40px;color:var(--muted)">No products found</td></tr>';
+    renderPagination(document.getElementById('pagination'), 0, 1, PER_PAGE, () => {});
+    return;
+  }
+  tbody.innerHTML = paged.map(p => `
+    <tr>
+      <td>
+        ${p.imageUrl ? `<img src="${p.imageUrl}" style="width:48px;height:48px;object-fit:cover;border-radius:6px" onerror="this.style.display='none'">` : '<span style="font-size:24px">📦</span>'}
+      </td>
+      <td><strong>${p.title}</strong></td>
+      <td>${getCatName(p.catId)}</td>
+      <td style="max-width:200px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="${p.description||''}">${(p.description||'').substring(0,50)}${p.description&&p.description.length>50?'…':''}</td>
+      <td style="font-weight:700;color:var(--crimson)">${rupee(p.price)}</td>
+      <td>
+        <span style="font-weight:600;color:${p.qty===0?'var(--crimson)':p.qty<15?'var(--gold)':'var(--green)'}">${p.qty}</span>
+      </td>
+      <td><span class="status-badge ${p.active?'badge-active':'badge-inactive'}">${p.active?'Active':'Inactive'}</span></td>
+      <td>
+        <div style="display:flex;gap:6px;flex-wrap:wrap">
+          <button class="btn btn-sm btn-outline" onclick="openProductModal('${p.id}')">✏️ Edit</button>
+          <button class="btn btn-sm ${p.active?'btn-secondary':'btn-success'}" onclick="toggleProduct('${p.id}',${!p.active})">${p.active?'Deactivate':'Activate'}</button>
+          <button class="btn btn-sm btn-danger" onclick="deleteProduct('${p.id}','${p.title}')">🗑</button>
+        </div>
+      </td>
+    </tr>`).join('');
+  renderPagination(document.getElementById('pagination'), filtered.length, currentPage, PER_PAGE, p => { currentPage = p; renderTable(); });
+}
+
+// ---- CRUD ----
+function openProductModal(id) {
+  const p = id ? allProducts.find(x => x.id === id) : null;
+  document.getElementById('modal-title').textContent = p ? 'Edit Product' : 'Add Product';
+  document.getElementById('edit-id').value   = p ? p.id : '';
+  document.getElementById('p-title').value   = p ? p.title : '';
+  document.getElementById('p-cat').value     = p ? p.catId : '';
+  document.getElementById('p-price').value   = p ? p.price : '';
+  document.getElementById('p-qty').value     = p ? p.qty : '';
+  document.getElementById('p-desc').value    = p ? p.description || '' : '';
+  document.getElementById('p-img').value     = p ? p.imageUrl || '' : '';
+  openModal('product-modal');
+}
+
+document.getElementById('btn-save-product').onclick = async () => {
+  const id    = document.getElementById('edit-id').value;
+  const title = document.getElementById('p-title').value.trim();
+  const catId = document.getElementById('p-cat').value;
+  const price = parseFloat(document.getElementById('p-price').value);
+  const qty   = parseInt(document.getElementById('p-qty').value);
+  const desc  = document.getElementById('p-desc').value.trim();
+  const img   = document.getElementById('p-img').value.trim();
+
+  if (!title) return showToast('Title is required', 'error');
+  if (!catId) return showToast('Select a category', 'error');
+  if (isNaN(price) || price < 0) return showToast('Valid price required', 'error');
+  if (isNaN(qty) || qty < 0) return showToast('Valid quantity required', 'error');
+
+  const data = { title, catId, price, qty, description: desc, imageUrl: img };
+  try {
+    if (id) { await productService.update(id, data); showToast('Product updated', 'success'); }
+    else     { await productService.create(data); showToast('Product created', 'success'); }
+    closeModal('product-modal');
+    await loadData();
+  } catch(e) { showToast(e.message, 'error'); }
+};
+
+async function toggleProduct(id, active) {
+  try {
+    await productService.toggleActive(id, active);
+    showToast(active ? 'Product activated' : 'Product deactivated', 'success');
+    await loadData();
+  } catch(e) { showToast(e.message, 'error'); }
+}
+
+async function deleteProduct(id, name) {
+  const ok = await confirmDialog(`Delete "<strong>${name}</strong>"?<br><small>This cannot be undone. Order history is preserved.</small>`);
+  if (!ok) return;
+  try {
+    await productService.delete(id);
+    showToast('Product deleted', 'success');
+    await loadData();
+  } catch(e) { showToast(e.message, 'error'); }
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Admin Dashboard – JD Shopping</title>
+  <link rel="stylesheet" href="../css/style.css">
+  <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-auth-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore-compat.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/axios/dist/axios.min.js"></script>
+</head>
+<body>
+<nav class="navbar">
+  <a class="logo" href="admin-dashboard.html">🛍 <span>JD</span> Admin</a>
+  <div class="nav-links">
+    <a href="admin-dashboard.html" class="active">Dashboard</a>
+    <a href="admin-products.html">Products</a>
+    <a href="admin-categories.html">Categories</a>
+    <a href="admin-customers.html">Customers</a>
+    <a href="admin-reports.html">Reports</a>
+    <button onclick="signOut()">Logout</button>
+  </div>
+</nav>
+
+<div class="page-wrapper">
+  <div class="page-header">
+    <h1>📊 Admin Dashboard</h1>
+    <span id="admin-email" style="color:var(--muted);font-size:.9rem"></span>
+  </div>
+
+  <!-- Stat Cards -->
+  <div class="stat-grid" id="stats-grid">
+    <div class="stat-card red"><div class="icon">📦</div><div class="val" id="stat-products">—</div><div class="label">Total Products</div></div>
+    <div class="stat-card blue"><div class="icon">👥</div><div class="val" id="stat-customers">—</div><div class="label">Customers</div></div>
+    <div class="stat-card green"><div class="icon">🛒</div><div class="val" id="stat-orders">—</div><div class="label">Total Orders</div></div>
+    <div class="stat-card gold"><div class="icon">💰</div><div class="val" id="stat-revenue">—</div><div class="label">Total Revenue</div></div>
+  </div>
+
+  <!-- Recent Orders -->
+  <div style="display:grid;grid-template-columns:1fr 1fr;gap:24px;flex-wrap:wrap">
+    <div>
+      <h2 style="font-family:var(--font-head);font-size:1.2rem;margin-bottom:16px">🕐 Recent Orders</h2>
+      <div id="recent-orders" class="table-wrap">
+        <div class="loader"><div class="spinner"></div></div>
+      </div>
+    </div>
+    <div>
+      <h2 style="font-family:var(--font-head);font-size:1.2rem;margin-bottom:16px">⚠️ Low Stock Alerts</h2>
+      <div id="low-stock" class="table-wrap">
+        <div class="loader"><div class="spinner"></div></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div id="toast-container"></div>
+<script src="../js/firebase-config.js"></script>
+<script src="../js/auth.js"></script>
+<script src="../js/db-service.js"></script>
+<script src="../js/ui-helpers.js"></script>
+<script>
+requireAdmin('../index.html');
+onAuthReady(async user => {
+  if (!user || !isAdmin(user)) return;
+  document.getElementById('admin-email').textContent = user.email;
+
+  const [products, customers, orders] = await Promise.all([
+    productService.getAll(true),
+    customerService.getAll(),
+    orderService.getAll()
+  ]);
+
+  // Stats
+  document.getElementById('stat-products').textContent  = products.filter(p=>p.active).length;
+  document.getElementById('stat-customers').textContent = customers.length;
+  document.getElementById('stat-orders').textContent    = orders.length;
+  document.getElementById('stat-revenue').textContent   = rupee(orders.reduce((s,o) => s + (o.total||0), 0));
+
+  // Recent orders
+  const recDiv = document.getElementById('recent-orders');
+  const recent = orders.slice(0, 8);
+  if (!recent.length) { recDiv.innerHTML = '<p style="padding:20px;color:var(--muted)">No orders yet</p>'; }
+  else {
+    recDiv.innerHTML = `<table>
+      <thead><tr><th>Order ID</th><th>Customer</th><th>Total</th><th>Date</th></tr></thead>
+      <tbody>${recent.map(o=>`<tr>
+        <td><strong>${o.orderId}</strong></td>
+        <td>${o.customerName}</td>
+        <td style="color:var(--crimson);font-weight:700">${rupee(o.total)}</td>
+        <td>${fmtDate(o.placedAt)}</td>
+      </tr>`).join('')}</tbody>
+    </table>`;
+  }
+
+  // Low stock
+  const lowDiv  = document.getElementById('low-stock');
+  const lowItems = products.filter(p => p.active && p.qty < 15).sort((a,b) => a.qty - b.qty);
+  if (!lowItems.length) { lowDiv.innerHTML = '<p style="padding:20px;color:var(--green)">✅ All stock levels are healthy</p>'; }
+  else {
+    lowDiv.innerHTML = `<table>
+      <thead><tr><th>Product</th><th>Stock</th><th>Status</th></tr></thead>
+      <tbody>${lowItems.map(p=>`<tr>
+        <td>${p.title}</td>
+        <td><strong style="color:${p.qty===0?'var(--crimson)':'var(--gold)'}">${p.qty}</strong></td>
+        <td><span class="status-badge ${p.qty===0?'badge-inactive':'badge-active'}">${p.qty===0?'Out of Stock':'Low'}</span></td>
+      </tr>`).join('')}</tbody>
+    </table>`;
+  }
+});
+</script>
+</body>
+</html>
